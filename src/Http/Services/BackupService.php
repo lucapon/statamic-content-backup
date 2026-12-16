@@ -367,13 +367,22 @@ class BackupService
         $restorableFiles = $this->getRestorableFiles($tempFolder, $includeFiles);
         $movedFiles = [];
         $replacedFiles = [];
+        $preservedDirectories = [];
 
         try {
-            foreach (array_keys($restorableFiles) as $file) {
+            foreach ($restorableFiles as $file => $type) {
                 $oldFile = base_path($file);
                 if (File::exists($oldFile)) {
                     $rollbackPath = $rollbackFolder . $file;
                     File::ensureDirectoryExists(dirname($rollbackPath));
+                    $tempFile = $tempFolder . '/' . $this->filesBasePath . $file;
+                    if (File::isDirectory($oldFile) && ($type === 'directory' || ($type === null && File::isDirectory($tempFile)))) {
+                        if (!File::copyDirectory($oldFile, $rollbackPath)) {
+                            throw new \Exception("Error copying $file to the rollback folder");
+                        }
+                        $preservedDirectories[] = $file;
+                        continue;
+                    }
                     if (!File::move($oldFile, $rollbackPath)) {
                         throw new \Exception("Error moving $file to the rollback folder");
                     }
@@ -386,7 +395,14 @@ class BackupService
                 $oldFile = base_path($file);
                 $replacedFiles[] = $file;
 
-                if (File::exists($tempFile)) {
+                if (in_array($file, $preservedDirectories, true)) {
+                    if (!File::deleteDirectory($oldFile, true)) {
+                        throw new \Exception("Error clearing $file");
+                    }
+                    if (File::isDirectory($tempFile) && !File::copyDirectory($tempFile, $oldFile)) {
+                        throw new \Exception("Error restoring $file");
+                    }
+                } elseif (File::exists($tempFile)) {
                     File::ensureDirectoryExists(dirname($oldFile));
                     if (!File::move($tempFile, $oldFile)) {
                         throw new \Exception("Error restoring $file");
@@ -406,6 +422,11 @@ class BackupService
         } catch (\Throwable $e) {
             foreach ($replacedFiles as $file) {
                 $oldFile = base_path($file);
+                if (in_array($file, $preservedDirectories, true)) {
+                    File::deleteDirectory($oldFile, true);
+                    File::copyDirectory($rollbackFolder . $file, $oldFile);
+                    continue;
+                }
                 if (File::isDirectory($oldFile)) {
                     File::deleteDirectory($oldFile);
                 }
