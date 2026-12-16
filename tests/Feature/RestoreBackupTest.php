@@ -7,6 +7,43 @@ use LucaPon\StatamicContentBackup\Tests\TestCase;
 
 class RestoreBackupTest extends TestCase
 {
+    public function test_restore_preserves_a_symlink_and_replaces_its_target_contents(): void
+    {
+        File::ensureDirectoryExists($this->sitePath('shared-content'));
+        symlink($this->sitePath('shared-content'), $this->sitePath('content'));
+        $this->putSiteFile('content/home.md', 'original');
+        $backupName = $this->actingAsSuperUser()->createBackup();
+
+        $this->putSiteFile('content/home.md', 'changed');
+        $this->putSiteFile('content/new.md', 'new');
+
+        $this->assertSame($backupName, $this->restoreBackup($backupName)['success']);
+        $this->assertTrue(is_link($this->sitePath('content')));
+        $this->assertSame('original', File::get($this->sitePath('shared-content/home.md')));
+        $this->assertFileDoesNotExist($this->sitePath('shared-content/new.md'));
+    }
+
+    public function test_restore_rolls_back_the_contents_of_a_symlinked_directory(): void
+    {
+        config(['statamic-content-backup.include_tables' => ['broken']]);
+        File::ensureDirectoryExists($this->sitePath('shared-content'));
+        symlink($this->sitePath('shared-content'), $this->sitePath('content'));
+        $this->putSiteFile('content/home.md', 'original');
+        $backupName = $this->makeBackup('broken.zip', [
+            'manifest.json' => json_encode(['files' => ['/site/content' => 'directory']]),
+            'files/site/content/from-backup.md' => 'from backup',
+            'database/broken.sql' => 'THIS IS NOT SQL;',
+        ]);
+
+        $status = $this->actingAsSuperUser()->restoreBackup($backupName);
+
+        $this->assertNull($status['success']);
+        $this->assertStringContainsString('Error importing broken.sql', $status['error']);
+        $this->assertTrue(is_link($this->sitePath('content')));
+        $this->assertSame('original', File::get($this->sitePath('shared-content/home.md')));
+        $this->assertFileDoesNotExist($this->sitePath('shared-content/from-backup.md'));
+    }
+
     public function test_files_are_restored_exactly_as_they_were(): void
     {
         $this->putSiteFile('content/home.md', 'home');
